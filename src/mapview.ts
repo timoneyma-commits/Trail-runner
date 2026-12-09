@@ -17,6 +17,17 @@ export const KIND_COLOURS: Record<string, string> = {
 export const CONNECTOR_COLOUR = '#8a938d';
 export const kindColour = (kind: string) => KIND_COLOURS[kind] ?? '#455a64';
 
+export function defaultStyle(s: Segment): L.PolylineOptions {
+  const trail = s.role === 'trail';
+  return {
+    color: trail ? kindColour(s.kind) : CONNECTOR_COLOUR,
+    weight: trail ? 3.5 : 1.5,
+    opacity: trail ? 0.95 : 0.6,
+    dashArray: trail ? undefined : '4 5',
+  };
+}
+export const EXCLUDED_STYLE: L.PolylineOptions = { color: '#37474f', weight: 3, opacity: 0.8, dashArray: '1 7' };
+
 export class MapView {
   map: L.Map;
   private renderer = L.canvas({ padding: 0.3, tolerance: 8 });
@@ -66,29 +77,64 @@ export class MapView {
     if (fit) this.map.fitBounds(layer.getBounds(), { padding: [20, 20] });
   }
 
-  showSegments(segments: Segment[]) {
+  /** What happens when a line is tapped (set by the app) */
+  onSegmentClick: (s: Segment, at: L.LatLng) => void = () => {};
+  private styleFn: (s: Segment) => L.PolylineOptions = defaultStyle;
+  private segs = new Map<string, Segment>();
+  private highlightLayer = L.layerGroup();
+
+  showSegments(segments: Segment[], styleFn: (s: Segment) => L.PolylineOptions = defaultStyle) {
     this.segmentLayer.clearLayers();
     this.segmentLines.clear();
+    this.segs.clear();
+    this.styleFn = styleFn;
+    this.highlightLayer.addTo(this.map);
+    this.highlight(null);
     // connectors first so trails are drawn on top
     const ordered = [...segments].sort((x, y) => Number(x.role === 'trail') - Number(y.role === 'trail'));
     for (const s of ordered) {
-      const trail = s.role === 'trail';
-      const line = L.polyline(s.coords, {
-        renderer: this.renderer,
-        color: trail ? kindColour(s.kind) : CONNECTOR_COLOUR,
-        weight: trail ? 3.5 : 1.5,
-        opacity: trail ? 0.95 : 0.6,
-        dashArray: trail ? undefined : '4 5',
+      const line = L.polyline(s.coords, { renderer: this.renderer, ...styleFn(s) });
+      line.on('click', (e) => {
+        if (this.drawing) return;
+        L.DomEvent.stopPropagation(e);
+        this.onSegmentClick(s, e.latlng);
       });
-      line.bindPopup(() => segmentPopup(s));
       line.addTo(this.segmentLayer);
       this.segmentLines.set(s.id, line);
+      this.segs.set(s.id, s);
     }
+  }
+
+  /** Re-apply colours after choices change (all segments, or just the ones given) */
+  restyle(styleFn?: (s: Segment) => L.PolylineOptions, ids?: Iterable<string>) {
+    if (styleFn) this.styleFn = styleFn;
+    for (const id of ids ?? this.segs.keys()) {
+      const s = this.segs.get(id);
+      if (s) this.segmentLines.get(id)?.setStyle(this.styleFn(s));
+    }
+  }
+
+  /** Put a yellow glow behind one segment (or remove it with null) */
+  highlight(s: Segment | null) {
+    this.highlightLayer.clearLayers();
+    if (s)
+      L.polyline(s.coords, { renderer: this.renderer, color: '#ffd600', weight: 11, opacity: 0.75, interactive: false })
+        .addTo(this.highlightLayer)
+        .bringToBack();
+  }
+
+  popup(at: L.LatLngExpression, html: string) {
+    L.popup().setLatLng(at).setContent(html).openOn(this.map);
+  }
+  closePopup() {
+    this.map.closePopup();
   }
 
   clearSegments() {
     this.segmentLayer.clearLayers();
     this.segmentLines.clear();
+    this.segs.clear();
+    this.highlightLayer.clearLayers();
   }
 
   // ---- drawing your own boundary ----

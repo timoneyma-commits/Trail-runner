@@ -1,7 +1,8 @@
 import './style.css';
 import { formatDistance } from './geo';
 import { buildGraph } from './graph/build';
-import { CONNECTOR_COLOUR, kindColour, MapView } from './mapview';
+import { CONNECTOR_COLOUR, kindColour, MapView, segmentPopup } from './mapview';
+import { initReview } from './review';
 import { kindIncludedByDefault } from './osm/classify';
 import { OsmError } from './osm/errors';
 import { searchPlaces, type PlaceMatch } from './osm/nominatim';
@@ -15,6 +16,43 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const view = new MapView($('map'));
 const state: { area: SavedArea | null; graph: TrailGraph | null } = { area: null, graph: null };
 const LAST_KEY = 'everytrail.lastArea';
+
+// ---------- tabs ----------
+type Tab = 'area' | 'review' | 'route';
+let currentTab: Tab = 'area';
+const tabButtons = [...document.querySelectorAll<HTMLButtonElement>('#tabs button')];
+function showTab(tab: Tab) {
+  currentTab = tab;
+  for (const b of tabButtons) b.classList.toggle('active', b.dataset.tab === tab);
+  for (const t of ['area', 'review', 'route']) $('tab-' + t).hidden = t !== tab;
+  view.closePopup();
+  review.setActive(tab === 'review');
+  $('panel-body').scrollTop = 0;
+}
+for (const b of tabButtons) b.onclick = () => showTab(b.dataset.tab as Tab);
+
+const review = initReview({
+  view,
+  root: $('tab-review'),
+  getState: () => state,
+  save: () => {
+    if (state.area) void saveArea(state.area).catch(() => {});
+  },
+});
+view.onSegmentClick = (s, at) => {
+  if (currentTab === 'review') review.tapSegment(s);
+  else view.popup(at, segmentPopup(s));
+};
+
+function onAreaLoaded() {
+  tabButtons[1].disabled = false;
+  review.areaChanged();
+  review.setActive(currentTab === 'review');
+}
+function onAreaClosed() {
+  tabButtons[1].disabled = tabButtons[2].disabled = true;
+  showTab('area');
+}
 
 // ---------- messages ----------
 function showMessage(html: string, kind: '' | 'error' | 'warn' = '', retry?: () => void) {
@@ -114,6 +152,7 @@ async function openArea(area: SavedArea, forceRefresh = false) {
   state.area = area;
   state.graph = null;
   $('summary').hidden = true;
+  onAreaClosed();
   view.clearSegments();
   view.showBoundary(area.boundary);
 
@@ -133,6 +172,7 @@ async function openArea(area: SavedArea, forceRefresh = false) {
   state.graph = buildGraph(area.ways, area.boundary);
   view.showSegments(state.graph.segments);
   renderSummary();
+  onAreaLoaded();
   void renderSaved();
 }
 
@@ -165,11 +205,13 @@ function renderSummary() {
     <h2>${esc(area.name)}</h2>
     <div class="big">${formatDistance(total)} of trails</div>
     <div class="muted">${trails.length} segments inside the boundary. Tap any line on the map for its name, type, surface and length.</div>
+    <button class="primary wide" id="go-review">Next: review the trails →</button>
     <table class="kinds">${rows}</table>
     <div class="muted" style="margin-top:8px"><span class="swatch" style="background:${CONNECTOR_COLOUR}"></span>${connectors} grey dashed links (roads, and paths just outside the boundary). Never required – only used if they make the route shorter.</div>
     <div class="note"><b>Trails that cross the boundary</b> are cut at the boundary line. Only the part inside has to be covered; the part outside is kept for ${BOUNDARY_BUFFER_M} m as an optional link.<br><b>Left out completely:</b> motorways and trunk roads, and anything tagged private or no access.</div>
     <div class="muted" style="margin-top:10px">Trail data saved on this device${when ? ' on ' + when : ''}. <button class="link" id="refresh">Download again</button></div>`;
   $('refresh').onclick = () => void openArea(area, true);
+  $('go-review').onclick = () => showTab('review');
 }
 
 // ---------- saved areas ----------
@@ -196,6 +238,7 @@ async function renderSaved() {
         state.graph = null;
         view.clearSegments();
         view.showBoundary(null);
+        onAreaClosed();
         $('summary').hidden = true;
         localStorage.removeItem(LAST_KEY);
       }
