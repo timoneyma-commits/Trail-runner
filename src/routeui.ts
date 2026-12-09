@@ -1,6 +1,7 @@
 import L from 'leaflet';
 import { formatDistance } from './geo';
 import type { MapView } from './mapview';
+import { downloadText, toGpx } from './route/gpx';
 import { bearing, buildPlan, pointAt, prepare, type Prepared, type RoutePlan } from './route/plan';
 import type { Solution } from './solver/solve';
 import type { LatLon, SavedArea, Segment, TrailGraph } from './types';
@@ -88,7 +89,10 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
         <span><i class="lg" style="border-color:${COLOURS.twice};border-top-width:6px"></i>travelled twice or more</span>
         <span><i class="lg" style="border-top:4px dashed ${COLOURS.link}"></i>link (road / left-out path)</span>
       </div>
-      <div id="rt-actions"></div>
+      <div id="rt-actions">
+        <button id="rt-gpx" class="primary wide">⬇ Download GPX for watch / Strava / Garmin</button>
+        <label class="check"><input type="checkbox" id="rt-gpx-turns"><span class="grow">Include a waypoint at every turn <span class="muted">(can clutter some watches)</span></span></label>
+      </div>
       <h2>Turn by turn</h2>
       <ol id="rt-steps" class="steps"></ol>
     </div>`;
@@ -278,6 +282,13 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
           Your included trails${solution.startDetached ? ' and start/finish' : ''} form ${solution.groups} separate groups, so the solver had to estimate the best way to link them.
           It is at most <b>${formatDistance(gap)}</b> (${((gap / solution.lowerBound) * 100).toFixed(1)}%) longer than the best possible route.</div>${checked}`;
   }
+  q('#rt-gpx').onclick = () => {
+    if (!plan) return;
+    const area = getState().area?.name || 'Every Trail route';
+    const name = `${area} – every trail (${(plan.total / 1000).toFixed(1)} km)`;
+    const file = area.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'route';
+    downloadText(`${file}-every-trail.gpx`, toGpx(plan, name, q<HTMLInputElement>('#rt-gpx-turns').checked), 'application/gpx+xml');
+  };
   paceInput.oninput = () => {
     localStorage.setItem(PACE_KEY, paceInput.value);
     renderStats();
