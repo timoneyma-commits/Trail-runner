@@ -16,6 +16,16 @@
         <button id="draw-finish" type="button" class="primary">Finish</button>
         <button id="draw-cancel" type="button">Cancel</button>
       </div>
+      <div id="review-bar" hidden>
+        <div class="seg" role="group" aria-label="What a tap on a trail does">
+          <button type="button" data-mode="remove">✕ Remove</button>
+          <button type="button" data-mode="add">＋ Add</button>
+          <button type="button" data-mode="info">ⓘ Info</button>
+        </div>
+        <button type="button" id="rb-area" title="Draw a shape and remove or add every trail inside it">▭ Area</button>
+        <button type="button" id="rb-undo" title="Undo the last change">↶<span class="wide-only"> Undo</span></button>
+        <div id="rb-hint"></div>
+      </div>
       <section id="panel">
         <button id="panel-toggle" type="button" aria-label="Show or hide panel"><span></span></button>
         <header>

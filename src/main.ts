@@ -37,6 +37,8 @@ for (const b of tabButtons) b.onclick = () => showTab(b.dataset.tab as Tab);
 
 const review = initReview({
   next: () => showTab('route'),
+  bar: $('review-bar'),
+  drawShape: (done, end) => startDraw(done, end),
   view,
   root: $('tab-review'),
   getState: () => state,
@@ -154,13 +156,22 @@ function renderResults(matches: PlaceMatch[]) {
   }
 }
 
-// ---------- draw your own boundary ----------
-$('draw-start').onclick = () => {
+// ---------- drawing a shape on the map (new boundary, or selecting trails in Review) ----------
+let drawDone: (b: Boundary) => void = () => {};
+let drawEnded: () => void = () => {};
+function startDraw(onDone: (b: Boundary) => void, onEnd: () => void = () => {}) {
+  drawDone = onDone;
+  drawEnded = onEnd;
   $('draw-bar').hidden = false;
   $('panel').classList.add('collapsed');
   setTimeout(() => view.resized(), 250);
   view.startDrawing();
-};
+}
+$('draw-start').onclick = () =>
+  startDraw((boundary) => {
+    const name = (prompt('Name this area', 'My area') || 'My area').trim();
+    void openArea({ id: 'drawn:' + Date.now(), name, boundary, createdAt: Date.now() });
+  });
 view.onDrawChange = (n) => {
   $('draw-hint').textContent =
     n === 0 ? 'Tap the map to add corner points' : n < 3 ? `${n} point${n > 1 ? 's' : ''} – keep going` : `${n} points – tap Finish when done`;
@@ -171,6 +182,7 @@ const endDrawUi = () => {
   $('draw-bar').hidden = true;
   $('panel').classList.remove('collapsed');
   setTimeout(() => view.resized(), 250);
+  drawEnded();
 };
 $('draw-undo').onclick = () => view.undoDrawPoint();
 $('draw-cancel').onclick = () => {
@@ -180,9 +192,7 @@ $('draw-cancel').onclick = () => {
 $('draw-finish').onclick = () => {
   const boundary = view.finishDrawing();
   endDrawUi();
-  if (!boundary) return;
-  const name = (prompt('Name this area', 'My area') || 'My area').trim();
-  void openArea({ id: 'drawn:' + Date.now(), name, boundary, createdAt: Date.now() });
+  if (boundary) drawDone(boundary);
 };
 
 // ---------- open an area: fetch (or reuse saved) trails, build the graph, draw ----------
