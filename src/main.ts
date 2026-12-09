@@ -1,0 +1,221 @@
+import './style.css';
+import { formatDistance } from './geo';
+import { buildGraph } from './graph/build';
+import { CONNECTOR_COLOUR, kindColour, MapView } from './mapview';
+import { kindIncludedByDefault } from './osm/classify';
+import { OsmError } from './osm/errors';
+import { searchPlaces, type PlaceMatch } from './osm/nominatim';
+import { BOUNDARY_BUFFER_M, fetchWays } from './osm/overpass';
+import { deleteArea, getArea, listAreas, saveArea } from './store';
+import type { Boundary, SavedArea, TrailGraph } from './types';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+const view = new MapView($('map'));
+const state: { area: SavedArea | null; graph: TrailGraph | null } = { area: null, graph: null };
+const LAST_KEY = 'everytrail.lastArea';
+
+// ---------- messages ----------
+function showMessage(html: string, kind: '' | 'error' | 'warn' = '', retry?: () => void) {
+  const m = $('message');
+  m.hidden = false;
+  m.className = kind;
+  m.innerHTML = html;
+  if (retry) {
+    const b = document.createElement('button');
+    b.textContent = 'Retry';
+    b.onclick = retry;
+    m.appendChild(b);
+  }
+}
+const busy = (text: string) => showMessage(`<span class="spinner"></span>${esc(text)}`);
+const hideMessage = () => ($('message').hidden = true);
+const errorText = (e: unknown) =>
+  e instanceof OsmError ? e.message : 'Something unexpected went wrong. Please try again.';
+
+// ---------- place search ----------
+$('search-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const q = $<HTMLInputElement>('search-input').value;
+  if (!q.trim()) return;
+  $('results').innerHTML = '';
+  busy('Searching…');
+  try {
+    const matches = await searchPlaces(q);
+    hideMessage();
+    renderResults(matches);
+  } catch (e) {
+    showMessage(esc(errorText(e)), 'error');
+  }
+});
+
+function renderResults(matches: PlaceMatch[]) {
+  const ul = $('results');
+  ul.innerHTML = '';
+  if (!matches.length) {
+    showMessage('No places found with that name. Try adding the city or country, or draw your own boundary.', 'warn');
+    return;
+  }
+  for (const m of matches) {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.className = 'pick';
+    b.innerHTML = `<span class="t">${esc(m.name)}</span><span class="s">${esc(m.type)}${
+      m.boundary ? '' : ' · no outline in OpenStreetMap – tap to go there, then draw your own boundary'
+    }</span>`;
+    b.onclick = () => {
+      if (m.boundary) {
+        ul.innerHTML = '';
+        void openArea({ id: 'osm:' + m.id, name: m.name.split(',').slice(0, 2).join(','), boundary: m.boundary, createdAt: Date.now() });
+      } else view.flyTo(m.lat, m.lon);
+    };
+    li.appendChild(b);
+    ul.appendChild(li);
+  }
+}
+
+// ---------- draw your own boundary ----------
+$('draw-start').onclick = () => {
+  $('draw-bar').hidden = false;
+  $('panel').classList.add('collapsed');
+  setTimeout(() => view.resized(), 250);
+  view.startDrawing();
+};
+view.onDrawChange = (n) => {
+  $('draw-hint').textContent =
+    n === 0 ? 'Tap the map to add corner points' : n < 3 ? `${n} point${n > 1 ? 's' : ''} – keep going` : `${n} points – tap Finish when done`;
+  $<HTMLButtonElement>('draw-finish').disabled = n < 3;
+  $<HTMLButtonElement>('draw-undo').disabled = n === 0;
+};
+const endDrawUi = () => {
+  $('draw-bar').hidden = true;
+  $('panel').classList.remove('collapsed');
+  setTimeout(() => view.resized(), 250);
+};
+$('draw-undo').onclick = () => view.undoDrawPoint();
+$('draw-cancel').onclick = () => {
+  view.cancelDrawing();
+  endDrawUi();
+};
+$('draw-finish').onclick = () => {
+  const boundary = view.finishDrawing();
+  endDrawUi();
+  if (!boundary) return;
+  const name = (prompt('Name this area', 'My area') || 'My area').trim();
+  void openArea({ id: 'drawn:' + Date.now(), name, boundary, createdAt: Date.now() });
+};
+
+// ---------- open an area: fetch (or reuse saved) trails, build the graph, draw ----------
+async function openArea(area: SavedArea, forceRefresh = false) {
+  // reuse a saved copy (and its trail data) if we already have this area
+  const saved = await getArea(area.id).catch(() => undefined);
+  if (saved) area = saved;
+  state.area = area;
+  state.graph = null;
+  $('summary').hidden = true;
+  view.clearSegments();
+  view.showBoundary(area.boundary);
+
+  if (!area.ways || forceRefresh) {
+    try {
+      area.ways = await fetchWays(area.boundary, busy);
+      area.fetchedAt = Date.now();
+    } catch (e) {
+      showMessage(esc(errorText(e)), 'error', () => void openArea(area, forceRefresh));
+      return;
+    }
+  }
+  await saveArea(area).catch(() => showMessage('Could not save this area on your device (storage may be full or blocked). It will still work for now.', 'warn'));
+  localStorage.setItem(LAST_KEY, area.id);
+  hideMessage();
+
+  state.graph = buildGraph(area.ways, area.boundary);
+  view.showSegments(state.graph.segments);
+  renderSummary();
+  void renderSaved();
+}
+
+function renderSummary() {
+  const { area, graph } = state;
+  if (!area || !graph) return;
+  const trails = graph.segments.filter((s) => s.role === 'trail');
+  const byKind = new Map<string, { n: number; len: number }>();
+  for (const s of trails) {
+    const k = byKind.get(s.kind) ?? { n: 0, len: 0 };
+    k.n++;
+    k.len += s.length;
+    byKind.set(s.kind, k);
+  }
+  const total = trails.reduce((t, s) => t + s.length, 0);
+  const connectors = graph.segments.length - trails.length;
+  const rows = [...byKind.entries()]
+    .sort((x, y) => y[1].len - x[1].len)
+    .map(
+      ([kind, v]) =>
+        `<tr><td><span class="swatch" style="background:${kindColour(kind)}"></span>${esc(kind)}${
+          kindIncludedByDefault(kind) ? '' : ' <span class="muted">(off by default)</span>'
+        }</td><td class="n">${v.n}</td><td class="n">${formatDistance(v.len)}</td></tr>`,
+    )
+    .join('');
+  const when = area.fetchedAt ? new Date(area.fetchedAt).toLocaleDateString() : '';
+  const el = $('summary');
+  el.hidden = false;
+  el.innerHTML = `
+    <h2>${esc(area.name)}</h2>
+    <div class="big">${formatDistance(total)} of trails</div>
+    <div class="muted">${trails.length} segments inside the boundary. Tap any line on the map for its name, type, surface and length.</div>
+    <table class="kinds">${rows}</table>
+    <div class="muted" style="margin-top:8px"><span class="swatch" style="background:${CONNECTOR_COLOUR}"></span>${connectors} grey dashed links (roads, and paths just outside the boundary). Never required – only used if they make the route shorter.</div>
+    <div class="note"><b>Trails that cross the boundary</b> are cut at the boundary line. Only the part inside has to be covered; the part outside is kept for ${BOUNDARY_BUFFER_M} m as an optional link.<br><b>Left out completely:</b> motorways and trunk roads, and anything tagged private or no access.</div>
+    <div class="muted" style="margin-top:10px">Trail data saved on this device${when ? ' on ' + when : ''}. <button class="link" id="refresh">Download again</button></div>`;
+  $('refresh').onclick = () => void openArea(area, true);
+}
+
+// ---------- saved areas ----------
+async function renderSaved() {
+  const areas = await listAreas().catch(() => []);
+  $('saved-wrap').hidden = areas.length === 0;
+  const ul = $('saved');
+  ul.innerHTML = '';
+  for (const a of areas) {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.className = 'pick';
+    b.innerHTML = `<span class="t">${esc(a.name)}</span><span class="s">${a.id.startsWith('drawn:') ? 'Drawn boundary' : 'From place search'}${state.area?.id === a.id ? ' · open now' : ''}</span>`;
+    b.onclick = () => void openArea(a);
+    const d = document.createElement('button');
+    d.className = 'del';
+    d.textContent = '✕';
+    d.title = 'Delete this saved area';
+    d.onclick = async () => {
+      if (!confirm(`Delete "${a.name}" and its saved choices from this device?`)) return;
+      await deleteArea(a.id);
+      if (state.area?.id === a.id) {
+        state.area = null;
+        state.graph = null;
+        view.clearSegments();
+        view.showBoundary(null);
+        $('summary').hidden = true;
+        localStorage.removeItem(LAST_KEY);
+      }
+      void renderSaved();
+    };
+    li.append(b, d);
+    ul.appendChild(li);
+  }
+}
+
+// ---------- phone: collapse / expand the bottom panel ----------
+$('panel-toggle').onclick = () => {
+  $('panel').classList.toggle('collapsed');
+  setTimeout(() => view.resized(), 250);
+};
+
+// ---------- start-up: reopen the last area ----------
+(async () => {
+  await renderSaved();
+  const last = localStorage.getItem(LAST_KEY);
+  const area = last ? await getArea(last).catch(() => undefined) : undefined;
+  if (area) void openArea(area);
+})();

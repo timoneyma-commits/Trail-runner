@@ -1,0 +1,107 @@
+import { bboxAreaKm2, boundaryBBox, padBBox } from '../geo';
+import type { Boundary, RawWay } from '../types';
+import { KEPT_TAGS } from './classify';
+import { OsmError } from './errors';
+
+/** Public Overpass servers, tried in order if one is busy or down */
+export const OVERPASS_SERVERS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+
+/** How far outside the boundary we still fetch paths (as optional connectors) */
+export const BOUNDARY_BUFFER_M = 150;
+export const MAX_AREA_KM2 = 400;
+
+export function buildQuery(boundary: Boundary): string {
+  const bb = padBBox(boundaryBBox(boundary), BOUNDARY_BUFFER_M);
+  if (bboxAreaKm2(bb) > MAX_AREA_KM2)
+    throw new OsmError(
+      'toolarge',
+      `That area is too big to load in one go (over ${MAX_AREA_KM2} km²). Choose a smaller area or draw a tighter boundary.`,
+    );
+  const box = [bb.south, bb.west, bb.north, bb.east].map((n) => n.toFixed(6)).join(',');
+  // Every way with a highway tag in the box, with node ids (to find junctions)
+  // and full geometry. Filtering by type/access happens in the app so that
+  // changing the rules never needs another download.
+  return `[out:json][timeout:60];way["highway"](${box});out body geom qt;`;
+}
+
+/** Convert an Overpass JSON reply into trimmed ways */
+export function parseOverpass(json: any): RawWay[] {
+  const ways: RawWay[] = [];
+  for (const e of json?.elements ?? []) {
+    if (e.type !== 'way' || !e.nodes || !e.geometry || !e.tags) continue;
+    const tags: Record<string, string> = {};
+    for (const k of KEPT_TAGS) if (e.tags[k] != null) tags[k] = e.tags[k];
+    ways.push({
+      id: e.id,
+      nodes: e.nodes,
+      geometry: e.geometry.map((g: any) => [g.lat, g.lon]),
+      tags,
+    });
+  }
+  return ways;
+}
+
+/**
+ * Download every path/road in and just around the boundary.
+ * Results are cached by the caller, so this runs once per area.
+ */
+export async function fetchWays(boundary: Boundary, onStatus?: (msg: string) => void): Promise<RawWay[]> {
+  const query = buildQuery(boundary);
+  let last: OsmError | null = null;
+  for (let i = 0; i < OVERPASS_SERVERS.length; i++) {
+    const server = OVERPASS_SERVERS[i];
+    onStatus?.(i === 0 ? 'Asking OpenStreetMap for the trails…' : `That server was busy, trying a backup (${i + 1} of ${OVERPASS_SERVERS.length})…`);
+    try {
+      return await fetchFrom(server, query);
+    } catch (e) {
+      last = e instanceof OsmError ? e : new OsmError('bad', String(e));
+    }
+  }
+  throw last!;
+}
+
+async function fetchFrom(server: string, query: string): Promise<RawWay[]> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 90000);
+  let res: Response;
+  try {
+    res = await fetch(server, {
+      method: 'POST',
+      body: 'data=' + encodeURIComponent(query),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: ctl.signal,
+    });
+  } catch {
+    throw ctl.signal.aborted
+      ? new OsmError('timeout', 'The trail data servers took too long to answer. They are free and sometimes busy. Please try again in a minute.')
+      : new OsmError('network', 'Could not reach the trail data servers. Check your internet connection and try again.');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (res.status === 429)
+    throw new OsmError('rate', 'The free trail data servers are asking us to slow down (rate limit). Wait a minute or two, then press Retry.');
+  if (res.status === 504 || res.status === 503 || res.status === 502)
+    throw new OsmError('busy', 'The free trail data servers are overloaded right now. Wait a minute, then press Retry.');
+  if (!res.ok) throw new OsmError('bad', `The trail data server returned an error (${res.status}). Try again shortly.`);
+
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // Overpass reports some failures as an HTML page with status 200
+    if (/rate_limited|too many requests/i.test(text))
+      throw new OsmError('rate', 'The free trail data servers are asking us to slow down (rate limit). Wait a minute or two, then press Retry.');
+    if (/timed? ?out|timeout/i.test(text))
+      throw new OsmError('timeout', 'The trail data server ran out of time on this area. Try again, or choose a smaller area.');
+    throw new OsmError('busy', 'The trail data server gave an unreadable answer (it may be down for maintenance). Please press Retry.');
+  }
+  // A JSON reply can still carry a "remark" saying the query was cut short
+  if (typeof json.remark === 'string' && /error|timed out/i.test(json.remark))
+    throw new OsmError('timeout', 'The trail data server ran out of time or memory on this area. Try again, or choose a smaller area.');
+  return parseOverpass(json);
+}
