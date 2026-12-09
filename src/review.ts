@@ -9,6 +9,7 @@ import type { SavedArea, Segment, TrailGraph } from './types';
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 interface Deps {
+  next: () => void;
   view: MapView;
   root: HTMLElement;
   getState: () => { area: SavedArea | null; graph: TrailGraph | null };
@@ -16,7 +17,7 @@ interface Deps {
 }
 
 /** Stage 2: check the trails, include / exclude them one by one or in bulk */
-export function initReview({ view, root, getState, save }: Deps) {
+export function initReview({ view, root, getState, save, next }: Deps) {
   let choices: Choices = emptyChoices();
   let trails: Segment[] = [];
   let selected: Segment | null = null;
@@ -35,6 +36,7 @@ export function initReview({ view, root, getState, save }: Deps) {
       <span><i class="lg lg-out"></i>left out</span>
       <span><i class="lg lg-con"></i>road / outside link</span>
     </div>
+    <button id="rv-next" class="primary wide">Next: plan the route →</button>
     <button id="rv-reset" class="wide">Undo all my changes for this area</button>`;
   const q = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
 
@@ -150,6 +152,7 @@ export function initReview({ view, root, getState, save }: Deps) {
     }
   }
 
+  q<HTMLButtonElement>('#rv-next').onclick = next;
   q<HTMLButtonElement>('#rv-reset').onclick = () => {
     if (!confirm('Put every tick-box and every tapped trail back to how it started?')) return;
     choices = emptyChoices();
@@ -187,6 +190,8 @@ export function initReview({ view, root, getState, save }: Deps) {
       root.parentElement!.scrollTop = 0; // the details card sits at the top of the panel
     },
     getChoices: () => choices,
+    /** choices were changed from outside (e.g. unreachable trails left out) */
+    choicesEdited: () => commit(),
     isIncluded: (s: Segment) => isIncluded(s, choices),
     kindOn: (k: string) => kindOn(choices, k),
   };

@@ -26,6 +26,10 @@ export function defaultStyle(s: Segment): L.PolylineOptions {
     dashArray: trail ? undefined : '4 5',
   };
 }
+/** Faded look used behind a calculated route */
+export function fadedStyle(s: Segment): L.PolylineOptions {
+  return { color: s.role === 'trail' ? '#607d8b' : CONNECTOR_COLOUR, weight: 1.5, opacity: 0.45, dashArray: s.role === 'trail' ? undefined : '4 5' };
+}
 export const EXCLUDED_STYLE: L.PolylineOptions = { color: '#37474f', weight: 3, opacity: 0.8, dashArray: '1 7' };
 
 export class MapView {
@@ -51,7 +55,7 @@ export class MapView {
     this.segmentLayer.addTo(this.map);
     this.drawLayer.addTo(this.map);
     this.map.on('click', (e) => {
-      if (!this.drawing) return;
+      if (!this.drawing) return this.onMapClick(e.latlng);
       this.drawPoints.push([e.latlng.lat, e.latlng.lng]);
       this.redrawDraft();
     });
@@ -122,6 +126,17 @@ export class MapView {
         .addTo(this.highlightLayer)
         .bringToBack();
   }
+
+  /** Glow behind several segments at once (e.g. ones that cannot be reached) */
+  highlightMany(segs: Segment[]) {
+    this.highlightLayer.clearLayers();
+    for (const s of segs)
+      L.polyline(s.coords, { renderer: this.renderer, color: '#ff1744', weight: 12, opacity: 0.6, interactive: false }).addTo(this.highlightLayer);
+    if (segs.length) this.map.fitBounds(L.latLngBounds(segs.flatMap((s) => s.coords)).pad(0.5), { maxZoom: 17 });
+  }
+
+  /** Taps on empty map (not on a line) */
+  onMapClick: (at: L.LatLng) => void = () => {};
 
   popup(at: L.LatLngExpression, html: string) {
     L.popup().setLatLng(at).setContent(html).openOn(this.map);

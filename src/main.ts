@@ -1,8 +1,10 @@
 import './style.css';
 import { formatDistance } from './geo';
 import { buildGraph } from './graph/build';
-import { CONNECTOR_COLOUR, kindColour, MapView, segmentPopup } from './mapview';
+import { CONNECTOR_COLOUR, fadedStyle, kindColour, MapView, segmentPopup } from './mapview';
 import { initReview } from './review';
+import { initRoute } from './routeui';
+import { toggleSegment } from './choices';
 import { kindIncludedByDefault } from './osm/classify';
 import { OsmError } from './osm/errors';
 import { searchPlaces, type PlaceMatch } from './osm/nominatim';
@@ -27,26 +29,65 @@ function showTab(tab: Tab) {
   for (const t of ['area', 'review', 'route']) $('tab-' + t).hidden = t !== tab;
   view.closePopup();
   review.setActive(tab === 'review');
+  route.setActive(tab === 'route');
+  if (tab === 'route' && route.getPlan()) view.restyle(fadedStyle);
   $('panel-body').scrollTop = 0;
 }
 for (const b of tabButtons) b.onclick = () => showTab(b.dataset.tab as Tab);
 
 const review = initReview({
+  next: () => showTab('route'),
   view,
   root: $('tab-review'),
   getState: () => state,
   save: () => {
     if (state.area) void saveArea(state.area).catch(() => {});
+    route.invalidate();
   },
 });
+const route = initRoute({
+  view,
+  root: $('tab-route'),
+  getState: () => state,
+  isIncluded: (s) => review.isIncluded(s),
+  exclude: (segs) => {
+    const c = review.getChoices();
+    for (const s of segs) if (review.isIncluded(s)) toggleSegment(c, s);
+    review.choicesEdited();
+  },
+  save: () => {
+    if (state.area) void saveArea(state.area).catch(() => {});
+  },
+});
+route.onResult((plan) => {
+  if (currentTab !== 'route') return;
+  if (plan) view.restyle(fadedStyle); // fade the trails so the route stands out
+  else review.setActive(false); // back to the normal colours
+});
+// on a phone, shrink the panel while you tap the map to place the start / finish
+route.onPickStart(() => {
+  if (matchMedia('(max-width: 760px)').matches) {
+    $('panel').classList.add('collapsed');
+    setTimeout(() => view.resized(), 250);
+  }
+});
+const afterPick = () => {
+  $('panel').classList.remove('collapsed');
+  setTimeout(() => view.resized(), 250);
+};
 view.onSegmentClick = (s, at) => {
-  if (currentTab === 'review') review.tapSegment(s);
-  else view.popup(at, segmentPopup(s));
+  if (route.mapTapped(at)) afterPick();
+  else if (currentTab === 'review') review.tapSegment(s);
+  else if (!(currentTab === 'route' && route.getPlan())) view.popup(at, segmentPopup(s));
+};
+view.onMapClick = (at) => {
+  if (route.mapTapped(at)) afterPick();
 };
 
 function onAreaLoaded() {
-  tabButtons[1].disabled = false;
+  tabButtons[1].disabled = tabButtons[2].disabled = false;
   review.areaChanged();
+  route.areaChanged();
   review.setActive(currentTab === 'review');
 }
 function onAreaClosed() {
