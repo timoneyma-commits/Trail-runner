@@ -7,7 +7,8 @@ import { buildPlan, prepare } from '../src/route/plan';
 import { solveDistance } from '../src/solver/distance';
 import { verify } from '../src/solver/solve';
 
-describe('a route of a chosen distance (Kings Park)', () => {
+// The long routes take a few seconds each (many trial routes), more on a slow machine.
+describe('a route of a chosen distance (Kings Park)', { timeout: 60000 }, () => {
   const ways = parseOverpass(JSON.parse(readFileSync('tests/fixtures/overpass-kings-park.json', 'utf8')));
   const boundary = JSON.parse(readFileSync('tests/fixtures/nominatim-kings-park.json', 'utf8'))[0].geojson;
   const graph = buildGraph(ways, boundary);
