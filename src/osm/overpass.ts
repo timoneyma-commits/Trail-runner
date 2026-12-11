@@ -13,6 +13,8 @@ export const OVERPASS_SERVERS = [
 /** How far outside the boundary we still fetch paths (as optional connectors) */
 export const BOUNDARY_BUFFER_M = 150;
 export const MAX_AREA_KM2 = 400;
+/** pauses before automatic retries when the servers are overloaded, seconds */
+export const RETRY_WAITS_S = [8, 20];
 
 export function buildQuery(boundary: Boundary): string {
   const bb = padBBox(boundaryBBox(boundary), BOUNDARY_BUFFER_M);
@@ -59,14 +61,35 @@ export async function overpassJson(query: string, onStatus?: (msg: string) => vo
   // you more than "down for maintenance" from a backup that was tried afterwards.
   const weight: Record<string, number> = { rate: 5, timeout: 4, busy: 3, bad: 2, down: 1, network: 0 };
   let last: OsmError | null = null;
+  const note = (e: unknown) => {
+    const err = e instanceof OsmError ? e : new OsmError('bad', String(e));
+    if (!last || (weight[err.kind] ?? 0) > (weight[last.kind] ?? 0)) last = err;
+    return err;
+  };
   for (let i = 0; i < OVERPASS_SERVERS.length; i++) {
     const server = OVERPASS_SERVERS[i];
     onStatus?.(i === 0 ? 'Asking OpenStreetMap for the trails…' : `That server was busy, trying a backup (${i + 1} of ${OVERPASS_SERVERS.length})…`);
     try {
       return await fetchFrom(server, query);
     } catch (e) {
-      const err = e instanceof OsmError ? e : new OsmError('bad', String(e));
-      if (!last || (weight[err.kind] ?? 0) > (weight[last.kind] ?? 0)) last = err;
+      note(e);
+    }
+  }
+  // Overload usually passes within seconds, so quietly have a couple more goes at the
+  // servers that were merely busy before bothering the user.
+  for (const wait of RETRY_WAITS_S) {
+    if (last!.kind !== 'busy' && last!.kind !== 'rate') break;
+    for (let left = wait; left > 0; left--) {
+      onStatus?.(`The trail data servers are busy. Trying again in ${left} s…`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    onStatus?.('Asking OpenStreetMap for the trails again…');
+    for (const server of OVERPASS_SERVERS) {
+      try {
+        return await fetchFrom(server, query);
+      } catch (e) {
+        if (note(e).kind === 'down') continue; // offline backup: move on to the next
+      }
     }
   }
   throw last!;
