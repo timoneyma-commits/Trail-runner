@@ -44,6 +44,8 @@ export interface SavedArea {
   createdAt: number;
   ways?: RawWay[];
   fetchedAt?: number;
+  /** opened from "Find trails": start Review with paved paths already removed */
+  trailsOnly?: boolean;
   /** review choices (stage 2) */
   choices?: unknown;
   /** start / finish etc. (stage 3) */

@@ -71,3 +71,17 @@ export function classifyWay(tags: Record<string, string>): WayClass | null {
 export function kindIncludedByDefault(kind: string): boolean {
   return kind !== 'footway (roadside)' && kind !== 'footway (road crossing)';
 }
+
+/** Kinds that are usually natural-surface even when nobody has recorded the surface */
+const USUALLY_UNSEALED = new Set(['path', 'track', 'bridleway']);
+
+/**
+ * Is this a "real" trail (dirt, gravel, grass...) rather than a paved city path?
+ * A recorded surface decides it. With no surface recorded, paths, tracks and
+ * bridleways are assumed to be trails (unless `strict`); footways and shared paths are not.
+ */
+export function isTrailLike(kind: string, surface: string, strict = false): boolean {
+  if (kind === 'steps' || kind.startsWith('footway (') || kind === 'pedestrian street') return false;
+  if (surface === 'unknown') return !strict && USUALLY_UNSEALED.has(kind);
+  return !SEALED.has(surface);
+}

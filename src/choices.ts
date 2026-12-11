@@ -1,4 +1,4 @@
-import { kindIncludedByDefault, SEALED } from './osm/classify';
+import { isTrailLike, kindIncludedByDefault, SEALED } from './osm/classify';
 import type { Segment } from './types';
 
 /**
@@ -50,4 +50,18 @@ export function toggleSegment(c: Choices, s: Segment) {
   // if tapping puts it back to what the tick-boxes say, drop the override
   if (now === (kindOn(c, s.kind) && surfaceOn(c, s.surface))) delete c.overrides[s.id];
   else c.overrides[s.id] = now;
+}
+
+/**
+ * Starting choices for an area opened from "Find trails": paved surfaces are
+ * unticked, and footways / shared paths with no recorded surface are removed.
+ * Everything can be put back in Review.
+ */
+export function trailsOnlyChoices(segments: Segment[]): Choices {
+  const c = emptyChoices();
+  const trails = segments.filter((s) => s.role === 'trail');
+  for (const s of trails) if (SEALED.has(s.surface)) c.surfaces[s.surface] = false;
+  for (const s of trails)
+    if (s.kind !== 'steps' && isIncluded(s, c) && !isTrailLike(s.kind, s.surface)) c.overrides[s.id] = false;
+  return c;
 }

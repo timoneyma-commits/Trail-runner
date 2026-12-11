@@ -31,12 +31,14 @@
         <header>
           <h1>Every Trail</h1>
           <nav id="tabs">
+            <button type="button" data-tab="find">🔍 Find</button>
             <button type="button" data-tab="area" class="active">1 Area</button>
             <button type="button" data-tab="review" disabled>2 Review</button>
             <button type="button" data-tab="route" disabled>3 Route</button>
           </nav>
         </header>
         <div id="panel-body">
+          <div id="tab-find" class="tab" hidden></div>
           <div id="tab-area" class="tab">
             <form id="search-form">
               <label for="search-input">Find a place</label>
@@ -46,6 +48,7 @@
               </div>
             </form>
             <button id="draw-start" type="button" class="wide">✏️ Or draw my own boundary</button>
+            <button id="go-find" type="button" class="link">Not sure where to go? Find trails in your town →</button>
             <div id="message" hidden></div>
             <ul id="results" class="list"></ul>
             <div id="summary" hidden></div>

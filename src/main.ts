@@ -4,7 +4,8 @@ import { buildGraph } from './graph/build';
 import { CONNECTOR_COLOUR, fadedStyle, kindColour, MapView, segmentPopup } from './mapview';
 import { initReview } from './review';
 import { initRoute } from './routeui';
-import { toggleSegment } from './choices';
+import { toggleSegment, trailsOnlyChoices } from './choices';
+import { initFind } from './findui';
 import { kindIncludedByDefault } from './osm/classify';
 import { OsmError } from './osm/errors';
 import { searchPlaces, type PlaceMatch } from './osm/nominatim';
@@ -20,14 +21,15 @@ const state: { area: SavedArea | null; graph: TrailGraph | null } = { area: null
 const LAST_KEY = 'everytrail.lastArea';
 
 // ---------- tabs ----------
-type Tab = 'area' | 'review' | 'route';
+type Tab = 'find' | 'area' | 'review' | 'route';
 let currentTab: Tab = 'area';
 const tabButtons = [...document.querySelectorAll<HTMLButtonElement>('#tabs button')];
 function showTab(tab: Tab) {
   currentTab = tab;
   for (const b of tabButtons) b.classList.toggle('active', b.dataset.tab === tab);
-  for (const t of ['area', 'review', 'route']) $('tab-' + t).hidden = t !== tab;
+  for (const t of ['find', 'area', 'review', 'route']) $('tab-' + t).hidden = t !== tab;
   view.closePopup();
+  find.setActive(tab === 'find');
   review.setActive(tab === 'review');
   route.setActive(tab === 'route');
   if (tab === 'route' && route.getPlan()) view.restyle(fadedStyle);
@@ -35,6 +37,13 @@ function showTab(tab: Tab) {
 }
 for (const b of tabButtons) b.onclick = () => showTab(b.dataset.tab as Tab);
 
+const tabButton = (tab: Tab) => tabButtons.find((b) => b.dataset.tab === tab)!;
+
+const find = initFind({
+  view,
+  root: $('tab-find'),
+  plan: (area) => void openArea(area),
+});
 const review = initReview({
   next: () => showTab('route'),
   bar: $('review-bar'),
@@ -87,13 +96,13 @@ view.onMapClick = (at) => {
 };
 
 function onAreaLoaded() {
-  tabButtons[1].disabled = tabButtons[2].disabled = false;
+  tabButton('review').disabled = tabButton('route').disabled = false;
   review.areaChanged();
   route.areaChanged();
   review.setActive(currentTab === 'review');
 }
 function onAreaClosed() {
-  tabButtons[1].disabled = tabButtons[2].disabled = true;
+  tabButton('review').disabled = tabButton('route').disabled = true;
   showTab('area');
 }
 
@@ -167,6 +176,7 @@ function startDraw(onDone: (b: Boundary) => void, onEnd: () => void = () => {}) 
   setTimeout(() => view.resized(), 250);
   view.startDrawing();
 }
+$('go-find').onclick = () => showTab('find');
 $('draw-start').onclick = () =>
   startDraw((boundary) => {
     const name = (prompt('Name this area', 'My area') || 'My area').trim();
@@ -221,6 +231,11 @@ async function openArea(area: SavedArea, forceRefresh = false) {
   hideMessage();
 
   state.graph = buildGraph(area.ways, area.boundary);
+  // opened from "Find trails": begin with just the natural-surface trails ticked
+  if (area.trailsOnly && !area.choices) {
+    area.choices = trailsOnlyChoices(state.graph.segments);
+    void saveArea(area).catch(() => {});
+  }
   view.showSegments(state.graph.segments);
   renderSummary();
   onAreaLoaded();
@@ -256,6 +271,7 @@ function renderSummary() {
     <h2>${esc(area.name)}</h2>
     <div class="big">${formatDistance(total)} of trails</div>
     <div class="muted">${trails.length} segments inside the boundary. Tap any line on the map for its name, type, surface and length.</div>
+    ${area.trailsOnly ? '<div class="note" style="margin-bottom:10px">Opened from <b>Find trails</b>: paved paths start switched off (red dots on the map). Put any back in Review.</div>' : ''}
     <button class="primary wide" id="go-review">Next: review the trails →</button>
     <table class="kinds">${rows}</table>
     <div class="muted" style="margin-top:8px"><span class="swatch" style="background:${CONNECTOR_COLOUR}"></span>${connectors} grey dashed links (roads, and paths just outside the boundary). Never required – only used if they make the route shorter.</div>
@@ -275,7 +291,7 @@ async function renderSaved() {
     const li = document.createElement('li');
     const b = document.createElement('button');
     b.className = 'pick';
-    b.innerHTML = `<span class="t">${esc(a.name)}</span><span class="s">${a.id.startsWith('drawn:') ? 'Drawn boundary' : 'From place search'}${state.area?.id === a.id ? ' · open now' : ''}</span>`;
+    b.innerHTML = `<span class="t">${esc(a.name)}</span><span class="s">${a.id.startsWith('drawn:') ? 'Drawn boundary' : a.id.startsWith('found:') ? 'From Find trails' : 'From place search'}${state.area?.id === a.id ? ' · open now' : ''}</span>`;
     b.onclick = () => void openArea(a);
     const d = document.createElement('button');
     d.className = 'del';
@@ -312,4 +328,5 @@ $('panel-toggle').onclick = () => {
   const last = localStorage.getItem(LAST_KEY);
   const area = last ? await getArea(last).catch(() => undefined) : undefined;
   if (area) void openArea(area);
+  else showTab('find'); // first visit: start by showing where the trails are
 })();

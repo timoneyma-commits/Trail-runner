@@ -190,3 +190,12 @@ details > summary .muted { text-transform: none; letter-spacing: 0; font-weight:
   #review-bar .wide-only { display: none; }
   #rb-hint { font-size: 12px; }
 }
+
+/* ---- find trails ---- */
+#tab-find .list li.sel { border-color: #e65100; box-shadow: inset 4px 0 0 #e65100; }
+#tab-find label.check { align-items: flex-start; border-bottom: 0; margin-top: 6px; }
+#tab-find label.check .muted { font-size: 12.5px; }
+.lg-trail { border-top: 4px solid #2e7d32; }
+.lg-maybe { border-top: 3px dashed #2e7d32; }
+#go-find { display: block; margin-top: 8px; text-align: left; }
+#fd-detail .card { margin: 0 0 12px; }

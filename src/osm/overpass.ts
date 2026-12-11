@@ -50,7 +50,11 @@ export function parseOverpass(json: any): RawWay[] {
  * Results are cached by the caller, so this runs once per area.
  */
 export async function fetchWays(boundary: Boundary, onStatus?: (msg: string) => void): Promise<RawWay[]> {
-  const query = buildQuery(boundary);
+  return parseOverpass(await overpassJson(buildQuery(boundary), onStatus));
+}
+
+/** Run an Overpass query, falling back to the backup servers, and return the JSON reply */
+export async function overpassJson(query: string, onStatus?: (msg: string) => void): Promise<any> {
   let last: OsmError | null = null;
   for (let i = 0; i < OVERPASS_SERVERS.length; i++) {
     const server = OVERPASS_SERVERS[i];
@@ -64,7 +68,7 @@ export async function fetchWays(boundary: Boundary, onStatus?: (msg: string) => 
   throw last!;
 }
 
-async function fetchFrom(server: string, query: string): Promise<RawWay[]> {
+async function fetchFrom(server: string, query: string): Promise<any> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 90000);
   let res: Response;
@@ -103,5 +107,5 @@ async function fetchFrom(server: string, query: string): Promise<RawWay[]> {
   // A JSON reply can still carry a "remark" saying the query was cut short
   if (typeof json.remark === 'string' && /error|timed out/i.test(json.remark))
     throw new OsmError('timeout', 'The trail data server ran out of time or memory on this area. Try again, or choose a smaller area.');
-  return parseOverpass(json);
+  return json;
 }

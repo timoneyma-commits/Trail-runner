@@ -113,3 +113,32 @@ export function nearBoundaryEdge(p: LatLon, b: Boundary, metres: number): boolea
       }
   return false;
 }
+
+/** Convex hull of some points, grown by `metres` on every side, as a boundary polygon */
+export function hullBoundary(points: LatLon[], metres: number): Boundary {
+  const lat0 = points.reduce((t, p) => t + p[0], 0) / points.length;
+  const ky = 111320;
+  const kx = 111320 * Math.cos(rad(lat0));
+  const hull = (pts: number[][]): number[][] => {
+    const s = [...pts].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+    const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const half = (src: number[][]) => {
+      const h: number[][] = [];
+      for (const p of src) {
+        while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop();
+        h.push(p);
+      }
+      h.pop();
+      return h;
+    };
+    return [...half(s), ...half(s.reverse())];
+  };
+  // work in metres; grow by putting a ring of 8 points around every corner of the tight hull
+  const tight = hull(points.map(([lat, lon]) => [lon * kx, lat * ky]));
+  const grown: number[][] = [];
+  for (const [x, y] of tight.length ? tight : [[points[0][1] * kx, points[0][0] * ky]])
+    for (let i = 0; i < 8; i++) grown.push([x + metres * Math.cos((i * Math.PI) / 4), y + metres * Math.sin((i * Math.PI) / 4)]);
+  const ring = hull(grown).map(([x, y]) => [x / kx, y / ky]);
+  ring.push(ring[0]);
+  return { type: 'Polygon', coordinates: [ring] };
+}

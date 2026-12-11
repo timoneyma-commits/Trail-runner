@@ -10,6 +10,11 @@ Your areas and choices are saved on your own device.
 
 ## How to use it
 
+0. **Find** (optional) – not sure where to go? Search for a town or move the map, then press
+   **Find trails in this map view**. The map shows only the dirt, gravel and grass trails (paved
+   footpaths are left out), grouped into spots with their length. Pick a spot and press
+   **Plan a route here** to carry on with the steps below. Tick **Only trails confirmed as unsealed**
+   to hide paths whose surface nobody has recorded.
 1. **Area** – search for a place and pick a match, or draw your own boundary.
 2. **Review** – tap trails to leave them out or put them back; tick/untick whole types or surfaces.
    Left-out trails stay available as links.
@@ -48,6 +53,10 @@ Every push to the `main` branch is tested and published to GitHub Pages automati
   Motorways and trunk roads are left out, as is anything tagged private / no access.
 - **Roadside footways and road crossings** start unticked; tick them in Review if you want them.
 - **Dead ends** are walked out and back.
+- **Find trails** counts a path as a trail when OpenStreetMap records an unsealed surface, or when it
+  is a path, track or bridleway with no surface recorded (drawn dashed). Trails within about 80–160 m
+  of each other form one spot; spots are named after the smallest park or reserve that holds them.
+  An area opened from Find starts with paved paths switched off.
 
 ## How the route is worked out
 

@@ -143,6 +143,47 @@ export class MapView {
   }
   private selectionLayer = L.layerGroup();
 
+  // ---- "Find trails": a light overview of natural-surface trails, separate from the planning layers ----
+  private foundLayer = L.layerGroup();
+  private foundLines: { spot: number; certain: boolean; line: L.Polyline }[] = [];
+  private foundStyle = (certain: boolean, selected: boolean): L.PolylineOptions => ({
+    color: selected ? '#e65100' : '#2e7d32',
+    weight: selected ? 4.5 : 3,
+    opacity: 0.95,
+    dashArray: certain ? undefined : '6 5',
+  });
+  showFound(lines: { spot: number; certain: boolean; coords: LatLon[] }[], onClick: (spot: number) => void) {
+    this.foundLayer.clearLayers();
+    this.foundLines = lines.map((l) => {
+      const line = L.polyline(l.coords, { renderer: this.renderer, ...this.foundStyle(l.certain, false) });
+      line.on('click', (e) => {
+        if (this.drawing) return;
+        L.DomEvent.stopPropagation(e);
+        onClick(l.spot);
+      });
+      line.addTo(this.foundLayer);
+      return { spot: l.spot, certain: l.certain, line };
+    });
+  }
+  selectFound(spot: number | null) {
+    for (const l of this.foundLines) {
+      l.line.setStyle(this.foundStyle(l.certain, l.spot === spot));
+      if (l.spot === spot) l.line.bringToFront();
+    }
+  }
+  /** Swap between the trail overview and the planning layers (boundary + segments) */
+  setFindMode(on: boolean) {
+    const set = (layer: L.Layer, show: boolean) => (show ? layer.addTo(this.map) : layer.remove());
+    set(this.foundLayer, on);
+    set(this.boundaryLayer, !on);
+    set(this.segmentLayer, !on);
+    set(this.highlightLayer, !on);
+    set(this.selectionLayer, !on);
+  }
+  fitBox(south: number, west: number, north: number, east: number, maxZoom = 16) {
+    this.map.fitBounds([[south, west], [north, east]], { padding: [30, 30], maxZoom, animate: false });
+  }
+
   /** Taps on empty map (not on a line) */
   onMapClick: (at: L.LatLng) => void = () => {};
 
