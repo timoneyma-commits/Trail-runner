@@ -6,6 +6,14 @@ for example, running every trail in Kings Park, Perth in one outing.
 **Use it online:** https://timoneyma-commits.github.io/Trail-runner/
 
 Everything runs in your browser. Trail data comes from OpenStreetMap (free, no keys).
+
+**Where the data comes from** (all of it is OpenStreetMap, none of it needs a key):
+
+- *Find* reads ready-made map tiles from [OpenFreeMap](https://openfreemap.org) – quick, and rebuilt
+  from OpenStreetMap about once a week. If the tiles cannot be reached it asks the Overpass trail servers instead.
+- *Planning an area* asks the free Overpass trail servers (three are tried, with automatic retries when
+  they are busy). If they are all out of action, areas up to about 30 km² are downloaded straight from
+  OpenStreetMap's main server instead – slower, because it sends everything in the area, not just paths.
 Your areas and choices are saved on your own device.
 
 ## How to use it
@@ -59,7 +67,8 @@ Every push to the `main` branch is tested and published to GitHub Pages automati
   Motorways and trunk roads are left out, as is anything tagged private / no access.
 - **Roadside footways and road crossings** start unticked; tick them in Review if you want them.
 - **Dead ends** are walked out and back.
-- **Find trails** counts a path as a trail when OpenStreetMap records an unsealed surface, or when it
+- **Find trails** searches up to 64 map tiles at a time (a city at coarse detail, or a few suburbs at
+  full detail). It counts a path as a trail when OpenStreetMap records an unsealed surface, or when it
   is a path, track or bridleway with no surface recorded (drawn dashed). Trails within about 80–160 m
   of each other form one spot; spots are named after the smallest park or reserve that holds them.
   An area opened from Find starts with paved paths switched off.

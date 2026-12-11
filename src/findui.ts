@@ -1,3 +1,4 @@
+import { fetchTrailTiles } from './find/tiles';
 import { buildFindQuery, groupSpots, MIN_SPOT_M, parseFind, type FoundWay, type Green, type TrailSpot } from './find/trails';
 import { boundaryBBox, formatDistance, hullBoundary, type BBox } from './geo';
 import type { MapView } from './mapview';
@@ -65,19 +66,19 @@ export function initFind({ view, root, plan }: Deps) {
   async function findInView() {
     const b = view.map.getBounds();
     const bb: BBox = { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
-    let query: string;
-    try {
-      query = buildFindQuery(bb);
-    } catch (e) {
-      message(esc((e as Error).message), 'warn');
-      return;
-    }
     q('#fd-places').innerHTML = '';
+    const fail = (e: unknown, kind: 'error' | 'warn') =>
+      message(esc(e instanceof OsmError ? e.message : 'Something unexpected went wrong. Please try again.'), kind, kind === 'error' ? () => void findInView() : undefined);
     try {
-      found = parseFind(await overpassJson(query, (m) => busy(m.replace('the trails', 'trails in this view'))));
+      // ready-made map tiles first: quick, and not affected when the trail servers are overloaded
+      found = await fetchTrailTiles(bb, busy);
     } catch (e) {
-      message(esc(e instanceof OsmError ? e.message : 'Something unexpected went wrong. Please try again.'), 'error', () => void findInView());
-      return;
+      if (e instanceof OsmError && e.kind === 'toolarge') return fail(e, 'warn');
+      try {
+        found = parseFind(await overpassJson(buildFindQuery(bb), (m) => busy(m.replace('the trails', 'trails in this view'))));
+      } catch (e2) {
+        return fail(e2, e2 instanceof OsmError && e2.kind === 'toolarge' ? 'warn' : 'error');
+      }
     }
     q('#fd-msg').hidden = true;
     regroup();
@@ -131,7 +132,7 @@ export function initFind({ view, root, plan }: Deps) {
     q('#fd-plan').onclick = () =>
       plan({
         // same spot -> same id, so coming back reuses the saved copy and your choices
-        id: 'found:' + Math.min(...s.ways.map((w) => w.id)),
+        id: `found:${((s.bb.south + s.bb.north) / 2).toFixed(4)},${((s.bb.west + s.bb.east) / 2).toFixed(4)}`,
         name: s.name,
         boundary: hullBoundary(s.ways.flatMap((w) => w.coords), PLAN_MARGIN_M),
         createdAt: Date.now(),

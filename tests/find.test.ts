@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { decodeTile, mergeTiles, tilesFor } from '../src/find/tiles';
+import { collectWays, splitBox } from '../src/osm/osmapi';
 import { trailsOnlyChoices, isIncluded } from '../src/choices';
 import { buildFindQuery, groupSpots, parseFind } from '../src/find/trails';
 import { hullBoundary, pointInBoundary } from '../src/geo';
@@ -75,5 +78,56 @@ describe('finding trails in a town', () => {
       seg('unk-foot', 'footway', 'unknown'), seg('steps', 'steps', 'unknown')];
     const c = trailsOnlyChoices(segs);
     expect(segs.filter((s) => isIncluded(s, c)).map((s) => s.id)).toEqual(['dirt', 'unk-path', 'steps']);
+  });
+});
+
+describe('finding trails from map tiles (saved tile over Kings Park)', () => {
+  const tile = decodeTile(readFileSync('tests/fixtures/tile-14-13463-9728.pbf'), 14, 13463, 9728);
+
+  it('reads natural-surface paths, in the right place, with names and parks', () => {
+    const { ways, greens } = mergeTiles([tile]);
+    expect(ways.length).toBeGreaterThan(10);
+    expect(ways.every((w) => w.surface !== 'paved' && w.length > 0)).toBe(true);
+    // everything sits inside this tile (about 2 km square, west side of Kings Park)
+    for (const w of ways) for (const [lat, lon] of w.coords) {
+      expect(lat).toBeGreaterThan(-31.972);
+      expect(lat).toBeLessThan(-31.952);
+      expect(lon).toBeGreaterThan(115.817);
+      expect(lon).toBeLessThan(115.84);
+    }
+    expect(ways.some((w) => w.certain)).toBe(true);
+    expect(ways.map((w) => w.name)).toContain('Nuytsia Track');
+    expect(greens.map((g) => g.name)).toContain('Kings Park');
+    const spots = groupSpots(ways, greens);
+    expect(spots[0].name).toBe('Kings Park');
+    expect(spots[0].length).toBeGreaterThan(3000);
+  });
+
+  it('uses detailed tiles for a suburb, coarser ones for a city, and refuses a region', () => {
+    expect(tilesFor({ south: -31.98, west: 115.81, north: -31.94, east: 115.86 })[0].z).toBe(14);
+    expect(tilesFor({ south: -32.1, west: 115.7, north: -31.85, east: 116.0 })[0].z).toBe(13);
+    expect(() => tilesFor({ south: -33, west: 115, north: -31, east: 117 })).toThrow(/Zoom in/);
+  });
+});
+
+describe('backup source for planning: OpenStreetMap main server', () => {
+  it('joins ways to their points, keeps only paths and roads, and ignores repeats', () => {
+    const reply = {
+      elements: [
+        { type: 'node', id: 1, lat: 0, lon: 0 }, { type: 'node', id: 2, lat: 0, lon: 1 }, { type: 'node', id: 3, lat: 1, lon: 1 },
+        { type: 'way', id: 10, nodes: [1, 2, 3], tags: { highway: 'path', surface: 'dirt', smoothness: 'bad' } },
+        { type: 'way', id: 11, nodes: [1, 2], tags: { building: 'yes' } },
+      ],
+    };
+    const ways = new Map();
+    collectWays(reply, ways);
+    collectWays(reply, ways); // the same way arriving from a neighbouring box
+    expect([...ways.values()]).toEqual([{ id: 10, nodes: [1, 2, 3], geometry: [[0, 0], [0, 1], [1, 1]], tags: { highway: 'path', surface: 'dirt' } }]);
+  });
+  it('asks for a large area in small boxes that cover all of it', () => {
+    const boxes = splitBox({ south: 0, west: 0, north: 0.04, east: 0.02 });
+    expect(boxes.length).toBe(6);
+    expect(Math.min(...boxes.map((b) => b.south))).toBe(0);
+    expect(Math.max(...boxes.map((b) => b.north))).toBeCloseTo(0.04);
   });
 });
