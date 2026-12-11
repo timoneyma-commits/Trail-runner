@@ -55,6 +55,9 @@ export async function fetchWays(boundary: Boundary, onStatus?: (msg: string) => 
 
 /** Run an Overpass query, falling back to the backup servers, and return the JSON reply */
 export async function overpassJson(query: string, onStatus?: (msg: string) => void): Promise<any> {
+  // Remember the most useful failure: "slow down" or "took too long" from one server tells
+  // you more than "down for maintenance" from a backup that was tried afterwards.
+  const weight: Record<string, number> = { rate: 5, timeout: 4, busy: 3, bad: 2, down: 1, network: 0 };
   let last: OsmError | null = null;
   for (let i = 0; i < OVERPASS_SERVERS.length; i++) {
     const server = OVERPASS_SERVERS[i];
@@ -62,7 +65,8 @@ export async function overpassJson(query: string, onStatus?: (msg: string) => vo
     try {
       return await fetchFrom(server, query);
     } catch (e) {
-      last = e instanceof OsmError ? e : new OsmError('bad', String(e));
+      const err = e instanceof OsmError ? e : new OsmError('bad', String(e));
+      if (!last || (weight[err.kind] ?? 0) > (weight[last.kind] ?? 0)) last = err;
     }
   }
   throw last!;
@@ -100,6 +104,11 @@ async function fetchFrom(server: string, query: string): Promise<any> {
     // Overpass reports some failures as an HTML page with status 200
     if (/rate_limited|too many requests/i.test(text))
       throw new OsmError('rate', 'The free trail data servers are asking us to slow down (rate limit). Wait a minute or two, then press Retry.');
+    // e.g. "runtime error: open64: ... No such file or directory": that server's database is offline
+    if (/runtime error: open64|Dispatcher_Client|Unix_Socket/i.test(text))
+      throw new OsmError('down', 'The free trail data servers are out of action at the moment. This usually clears within the hour – please try again later.');
+    if (/out of memory/i.test(text))
+      throw new OsmError('timeout', 'The trail data server ran out of memory on this area. Zoom in or choose a smaller area, then try again.');
     if (/timed? ?out|timeout/i.test(text))
       throw new OsmError('timeout', 'The trail data server ran out of time on this area. Try again, or choose a smaller area.');
     throw new OsmError('busy', 'The trail data server gave an unreadable answer (it may be down for maintenance). Please press Retry.');
