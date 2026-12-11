@@ -43,10 +43,11 @@ function headingOut(coords: LatLon[]): number {
 }
 
 /** Closest point on any piece to p. Returns which piece, where along it, and how far away. */
-function nearest(pieces: Piece[], p: LatLon) {
+function nearest(pieces: Piece[], p: LatLon, trailsOnly = false) {
   const ky = 111320, kx = 111320 * Math.cos(rad(p[0]));
   let best = { piece: -1, i: 0, t: 0, d: Infinity, point: p };
   pieces.forEach((pc, pi) => {
+    if (trailsOnly && !pc.required) return;
     const c = pc.coords;
     for (let i = 1; i < c.length; i++) {
       const ax = (c[i - 1][1] - p[1]) * kx, ay = (c[i - 1][0] - p[0]) * ky;
@@ -63,8 +64,8 @@ function nearest(pieces: Piece[], p: LatLon) {
 }
 
 /** Snap p onto the network; if it lands mid-segment, split that segment there. Returns the junction key. */
-function snap(pieces: Piece[], p: LatLon, key: string): { node: string; point: LatLon; d: number } {
-  const n = nearest(pieces, p);
+function snap(pieces: Piece[], p: LatLon, key: string, trailsOnly = false): { node: string; point: LatLon; d: number } {
+  const n = nearest(pieces, p, trailsOnly);
   if (n.piece < 0) throw new Error('There are no paths to start from.');
   const pc = pieces[n.piece];
   const head = pc.coords.slice(0, n.i).concat([n.point]);
@@ -86,6 +87,8 @@ export interface PrepareOptions {
   start: LatLon;
   finish: LatLon | null; // null = loop back to the start
   allowRoads: boolean;
+  /** put the start / finish on the nearest included trail, never on a road or left-out path */
+  snapToTrails?: boolean;
 }
 
 /** Turn the trail graph + the user's choices into a problem for the solver */
@@ -96,8 +99,8 @@ export function prepare(graph: TrailGraph, o: PrepareOptions): Prepared {
     if (!required && !o.allowRoads && s.kind === 'road') continue;
     pieces.push({ seg: s, a: s.a, b: s.b, coords: s.coords, length: s.length, required });
   }
-  const st = snap(pieces, o.start, 'start');
-  const en = o.finish ? snap(pieces, o.finish, 'finish') : st;
+  const st = snap(pieces, o.start, 'start', o.snapToTrails);
+  const en = o.finish ? snap(pieces, o.finish, 'finish', o.snapToTrails) : st;
 
   const index = new Map<string, number>();
   const nodeKeys: string[] = [];

@@ -19,7 +19,13 @@ Your areas and choices are saved on your own device.
 2. **Review** – tap trails to leave them out or put them back; tick/untick whole types or surfaces.
    Left-out trails stay available as links.
 3. **Route** – tap the map to set your start (and a different finish if you like), enter your pace,
-   press **Calculate shortest route**. Play or scrub the animation, read the turn-by-turn list,
+   then either
+   - **Cover every trail** – press **Calculate shortest route**; or
+   - **Run a set distance** – type how far (say 10 km) and press **Make my 10 km route**. The route
+     stays on the trails you kept in Review. "Off the trails" decides whether it may use roads and
+     removed paths: *short hops only* (the default), *never*, or *whenever handy*.
+
+   Play or scrub the animation, read the turn-by-turn list,
    and download a GPX file for your watch, Strava or Garmin.
 
 ## Run it on your own computer
@@ -57,6 +63,20 @@ Every push to the `main` branch is tested and published to GitHub Pages automati
   is a path, track or bridleway with no surface recorded (drawn dashed). Trails within about 80–160 m
   of each other form one spot; spots are named after the smallest park or reserve that holds them.
   An area opened from Find starts with paved paths switched off.
+
+## How a set-distance route is worked out
+
+Two kinds of route are tried, and the one closest to your distance with the least repeated or
+off-trail ground wins (anything within 3% counts as on target):
+
+1. **Loops** – out to one or two turning points and home a different way. Ground already used
+   costs four times as much, and off-trail links three times ("short hops only"), so the loop
+   avoids both where it can.
+2. **Nearest trails, all covered** – when no tidy loop is long enough (a long run in a small park),
+   the trails nearest your start are covered with the every-trail method below, adding trails until
+   the distance is right.
+
+It is a good route, not a provably best one. Move the start to get a different one.
 
 ## How the route is worked out
 

@@ -14,6 +14,7 @@
   color: var(--ink);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overscroll-behavior: none; }
 #app { position: fixed; inset: 0; display: flex; }
 #map { flex: 1; min-width: 0; background: #e8ece9; z-index: 0; }
@@ -199,3 +200,8 @@ details > summary .muted { text-transform: none; letter-spacing: 0; font-weight:
 .lg-maybe { border-top: 3px dashed #2e7d32; }
 #go-find { display: block; margin-top: 8px; text-align: left; }
 #fd-detail .card { margin: 0 0 12px; }
+
+/* ---- route: every trail / set distance ---- */
+.seg.wideseg { display: flex; margin-bottom: 6px; }
+.seg.wideseg button { flex: 1; }
+.field select { font: inherit; font-size: 14px; padding: 8px 6px; border-radius: 8px; border: 1px solid #b9c3bd; background: #fff; min-height: 40px; max-width: 150px; }

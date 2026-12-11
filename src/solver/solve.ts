@@ -43,7 +43,7 @@ export class UnreachableError extends Error {
 }
 
 // ---------- small priority queue ----------
-class Heap {
+export class Heap {
   private k: number[] = [];
   private v: number[] = [];
   get size() {
@@ -363,4 +363,9 @@ export function verify(p: Problem, s: Solution): string[] {
   const missed = p.edges.filter((e, i) => e.required && !seen[i]).length;
   if (missed) problems.push(`${missed} included segment(s) are not in the route`);
   return problems;
+}
+
+/** Shortest distance from `source` to every junction, over all edges */
+export function distancesFrom(p: Problem, source: number): Float64Array {
+  return dijkstra(p, buildAdj(p), [source]).dist;
 }

@@ -13,8 +13,16 @@ interface RouteSettings {
   finish: LatLon | null;
   differentFinish: boolean;
   allowRoads: boolean;
+  /** every = cover every included trail; distance = a run of about targetKm on those trails */
+  mode: 'every' | 'distance';
+  targetKm: number;
+  /** distance mode: how freely the route may leave the included trails */
+  links: 'short' | 'none' | 'free';
 }
-const defaults = (): RouteSettings => ({ start: null, finish: null, differentFinish: false, allowRoads: true });
+const defaults = (): RouteSettings => ({
+  start: null, finish: null, differentFinish: false, allowRoads: true, mode: 'every', targetKm: 10, links: 'short',
+});
+const LINK_PENALTY = { short: 3, none: Infinity, free: 1 };
 
 interface Deps {
   view: MapView;
@@ -51,11 +59,31 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
   let picking: 'start' | 'finish' | null = null;
   let plan: RoutePlan | null = null;
   let solution: Solution | null = null;
+  /** set when the route on screen was made for a distance (not "every trail") */
+  let made: { targetKm: number; ranOut: boolean } | null = null;
   let worker: Worker | null = null;
   let stale = false;
 
   root.innerHTML = `
     <div id="rt-setup">
+      <div class="seg wideseg" id="rt-mode" role="group" aria-label="What kind of route">
+        <button type="button" data-mode="every">Cover every trail</button>
+        <button type="button" data-mode="distance">Run a set distance</button>
+      </div>
+      <div id="rt-dist" hidden>
+        <div class="field">
+          <label class="grow" for="rt-km" style="margin:0">How far <span class="muted">(km)</span></label>
+          <input id="rt-km" type="number" inputmode="decimal" min="0.5" max="200" step="0.5" style="max-width:90px;flex:none">
+        </div>
+        <div class="field">
+          <label class="grow" for="rt-links" style="margin:0">Off the trails <span class="muted">(roads and paths you removed in Review)</span></label>
+          <select id="rt-links" style="flex:none">
+            <option value="short">Short hops only</option>
+            <option value="none">Never</option>
+            <option value="free">Whenever handy</option>
+          </select>
+        </div>
+      </div>
       <div class="field">
         <div class="grow"><b>Start</b><div class="muted" id="rt-start-status"></div></div>
         <button id="rt-set-start"></button>
@@ -65,7 +93,7 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
         <div class="grow"><b>Finish</b><div class="muted" id="rt-finish-status"></div></div>
         <button id="rt-set-finish"></button>
       </div>
-      <label class="check"><input type="checkbox" id="rt-roads"><span class="grow">Allow roads as links <span class="muted">(only where it makes the route shorter)</span></span></label>
+      <label class="check" id="rt-roads-row"><input type="checkbox" id="rt-roads"><span class="grow">Allow roads as links <span class="muted">(only where it makes the route shorter)</span></span></label>
       <div class="field">
         <label class="grow" for="rt-pace" style="margin:0">My pace <span class="muted">(minutes per km, e.g. 6:30)</span></label>
         <input id="rt-pace" type="text" inputmode="decimal" style="max-width:90px;flex:none">
@@ -267,6 +295,24 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
     if (!plan || !solution) return;
     const pace = paceSeconds();
     const pct = (x: number) => `${((x / plan!.total) * 100).toFixed(0)}%`;
+    if (made) {
+      const onTrail = plan.total - plan.repeated - plan.linkLength;
+      const miss = Math.abs(plan.total - made.targetKm * 1000) / (made.targetKm * 1000);
+      q('#rt-stats').innerHTML = `
+        <div><span class="big">${formatDistance(plan.total)}</span><span class="muted">route (you asked for ${made.targetKm} km)</span></div>
+        <div><span class="big">${pace ? formatDuration((plan.total / 1000) * pace) : '–'}</span><span class="muted">${pace ? 'at ' + esc(paceInput.value) + ' per km' : 'enter a pace like 6:30'}</span></div>
+        <div><span class="big" style="color:${COLOURS.once}">${formatDistance(onTrail)}</span><span class="muted">fresh trail (${pct(onTrail)})</span></div>
+        <div><span class="big" style="color:${COLOURS.link}">${formatDistance(plan.linkLength)}</span><span class="muted">off the trails (${pct(plan.linkLength)})</span></div>
+        <div><span class="big" style="color:${COLOURS.twice}">${formatDistance(plan.repeated)}</span><span class="muted">repeated ground (${pct(plan.repeated)})</span></div>`;
+      q('#rt-quality').innerHTML =
+        (made.ranOut
+          ? `<div class="badge warn"><b>This is every trail you can reach here</b> – there is not enough for ${made.targetKm} km. Add trails in Review, or pick a bigger area.</div>`
+          : miss > 0.05
+            ? `<div class="badge warn"><b>Closest route found.</b> The trails near your start do not add up to exactly ${made.targetKm} km.</div>`
+            : `<div class="badge good"><b>A ${(plan.total / 1000).toFixed(1)} km run, ${pct(onTrail + plan.repeated)} on your trails.</b> A good route, not the only one – move the start for a different one.</div>`) +
+        `<div class="muted">✓ Checked: the route is one continuous line${plan.loop ? ' back to the start' : ' from start to finish'}.</div>`;
+      return;
+    }
     q('#rt-stats').innerHTML = `
       <div><span class="big">${formatDistance(plan.total)}</span><span class="muted">total route</span></div>
       <div><span class="big" style="color:${COLOURS.twice}">${formatDistance(plan.repeated)}</span><span class="muted">repeated ground (${pct(plan.repeated)})</span></div>
@@ -285,9 +331,9 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
   q('#rt-gpx').onclick = () => {
     if (!plan) return;
     const area = getState().area?.name || 'Every Trail route';
-    const name = `${area} – every trail (${(plan.total / 1000).toFixed(1)} km)`;
+    const name = `${area} – ${made ? 'trail run' : 'every trail'} (${(plan.total / 1000).toFixed(1)} km)`;
     const file = area.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'route';
-    downloadText(`${file}-every-trail.gpx`, toGpx(plan, name, q<HTMLInputElement>('#rt-gpx-turns').checked), 'application/gpx+xml');
+    downloadText(`${file}-${made ? (plan.total / 1000).toFixed(1).replace('.', '-') + 'km-trail-run' : 'every-trail'}.gpx`, toGpx(plan, name, q<HTMLInputElement>('#rt-gpx-turns').checked), 'application/gpx+xml');
   };
   paceInput.oninput = () => {
     localStorage.setItem(PACE_KEY, paceInput.value);
@@ -318,8 +364,9 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
     ol.appendChild(frag);
   }
 
-  function showResult(prep: Prepared, sol: Solution) {
+  function showResult(prep: Prepared, sol: Solution, forDistance: typeof made = null) {
     solution = sol;
+    made = forDistance;
     plan = buildPlan(prep, sol);
     stale = false;
     q('#rt-result').hidden = false;
@@ -360,6 +407,13 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
     q('#rt-finish-status').textContent = picking === 'finish' ? 'Tap the map where you will finish…' : settings.finish ? 'Set ✓' : 'Not set yet';
     q('#rt-set-finish').textContent = picking === 'finish' ? 'Cancel' : settings.finish ? 'Move' : 'Set on map';
     q<HTMLInputElement>('#rt-roads').checked = settings.allowRoads;
+    const dist = settings.mode === 'distance';
+    for (const b of root.querySelectorAll<HTMLElement>('#rt-mode button')) b.classList.toggle('on', b.dataset.mode === settings.mode);
+    q('#rt-dist').hidden = !dist;
+    q('#rt-roads-row').hidden = dist; // distance mode has its own "off the trails" setting
+    if (document.activeElement !== q('#rt-km')) q<HTMLInputElement>('#rt-km').value = String(settings.targetKm);
+    q<HTMLSelectElement>('#rt-links').value = settings.links;
+    q('#rt-solve').textContent = dist ? `Make my ${settings.targetKm} km route` : 'Calculate shortest route';
     const ready = !!settings.start && (!settings.differentFinish || !!settings.finish);
     q<HTMLButtonElement>('#rt-solve').disabled = !ready || !!worker;
     map.getContainer().style.cursor = picking ? 'crosshair' : '';
@@ -370,7 +424,7 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
     save();
     if (plan) {
       clearResult();
-      message('Settings changed – press Calculate to update the route.', 'warn');
+      message('Settings changed – press the button to update the route.', 'warn');
     }
     drawPins();
     renderSetup();
@@ -392,16 +446,34 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
     changed();
   };
 
+  for (const b of root.querySelectorAll<HTMLElement>('#rt-mode button'))
+    b.onclick = () => {
+      settings.mode = b.dataset.mode as RouteSettings['mode'];
+      changed();
+    };
+  q<HTMLInputElement>('#rt-km').oninput = (e) => {
+    const km = parseFloat((e.target as HTMLInputElement).value);
+    if (!(km > 0)) return;
+    settings.targetKm = Math.min(200, km);
+    changed();
+  };
+  q<HTMLSelectElement>('#rt-links').onchange = (e) => {
+    settings.links = (e.target as HTMLSelectElement).value as RouteSettings['links'];
+    changed();
+  };
+
   q('#rt-solve').onclick = () => {
     const { graph } = getState();
     if (!graph || !settings.start) return;
+    const dist = settings.mode === 'distance' ? { targetKm: settings.targetKm, links: settings.links } : null;
     let prep: Prepared;
     try {
       prep = prepare(graph, {
         isIncluded,
         start: settings.start,
         finish: settings.differentFinish ? settings.finish : null,
-        allowRoads: settings.allowRoads,
+        allowRoads: dist ? dist.links !== 'none' : settings.allowRoads,
+        snapToTrails: dist?.links === 'none',
       });
     } catch (e) {
       message(esc(e instanceof Error ? e.message : String(e)), 'error');
@@ -412,7 +484,7 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
       return;
     }
     clearResult();
-    message('<span class="spinner"></span>Working out the shortest route…');
+    message(`<span class="spinner"></span>${dist ? `Finding a good ${dist.targetKm} km route…` : 'Working out the shortest route…'}`);
     worker = new Worker(new URL('./solver/worker.ts', import.meta.url), { type: 'module' });
     renderSetup();
     const done = () => {
@@ -430,7 +502,7 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
       if (r.ok && r.problems.length === 0) {
         const far = Math.max(prep.startSnap, prep.endSnap);
         message(far > 60 ? `Note: your start or finish was ${formatDistance(far)} from the nearest path, so it was moved onto that path.` : '', 'warn');
-        showResult(prep, r.solution);
+        showResult(prep, r.solution, dist && { targetKm: dist.targetKm, ranOut: !!r.ranOut });
       } else if (r.ok) {
         message('The route failed its own safety check (' + esc(r.problems.join('; ')) + '). Please report this.', 'error');
       } else if (r.unreachable) {
@@ -451,7 +523,10 @@ export function initRoute({ view, root, getState, isIncluded, exclude, save }: D
         };
       } else message(esc(r.message || 'The route could not be calculated.'), 'error');
     };
-    worker.postMessage(prep.problem);
+    worker.postMessage({
+      problem: prep.problem,
+      distance: dist ? { target: dist.targetKm * 1000, linkPenalty: LINK_PENALTY[dist.links] } : undefined,
+    });
   };
 
   return {
